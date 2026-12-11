@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>VR Shooting Gallery</title>
+<link rel="manifest" href="manifest.webmanifest">
+<script src="https://aframe.io/releases/1.5.0/aframe.min.js"></script>
+<script>
+const $ = s => document.querySelector(s);
+
+AFRAME.registerComponent('hand', {
+  init() {
+    const hand = this.el.object3D;
+    this.held = null;
+    this.el.addEventListener('gripdown', () => {
+      if (this.held) return;
+      const here = hand.getWorldPosition(new THREE.Vector3());
+      let best = null, bestDist = 0.25; // reach in metres
+      document.querySelectorAll('.grab').forEach(el => {
+        const d = el.object3D.getWorldPosition(new THREE.Vector3()).distanceTo(here);
+        if (d < bestDist && !el.holder) { best = el; bestDist = d; }
+      });
+      if (!best) return;
+      this.held = best;
+      best.holder = this;
+      hand.attach(best.object3D);
+      if (best.id === 'gun') {
+        best.object3D.position.set(0, 0, 0);
+        best.object3D.rotation.set(THREE.MathUtils.degToRad(-45), 0, 0); // aim angle
+      }
+    });
+    this.el.addEventListener('gripup', () => {
+      const item = this.held;
+      if (!item) return;
+      this.el.sceneEl.object3D.attach(item.object3D);
+      if (item.id === 'gun') { // gun goes back to the table
+        item.object3D.position.set(0.25, 1, -0.5);
+        item.object3D.rotation.set(0, 0, 0);
+      }
+      item.holder = null;
+      this.held = null;
+    });
+    this.el.addEventListener('triggerdown', () => {
+      if (this.held && this.held.id === 'gun') this.el.sceneEl.components.game.shoot(this.held);
+    });
+  }
+});
+
+AFRAME.registerComponent('game', {
+  init() {
+    this.running = false;
+    this.score = 0;
+    this.time = 30;
+    // jump straight into VR when opened as an installed Quest app
+    if ('getDigitalGoodsService' in window) this.el.addEventListener('loaded', () => this.el.enterVR());
+  },
+  shoot(gun) {
+    const o = gun.object3D;
+    o.updateMatrixWorld(true);
+    const from = o.localToWorld(new THREE.Vector3(0, 0.04, -0.2));
+    const dir = new THREE.Vector3(0, 0, -1).applyQuaternion(o.getWorldQuaternion(new THREE.Quaternion()));
+    const ray = new THREE.Raycaster(from, dir);
+    const flash = $('#flash');
+    flash.setAttribute('visible', true);
+    setTimeout(() => flash.setAttribute('visible', false), 60);
+    const hit = [...document.querySelectorAll('.shootable')]
+      .map(el => ({ el, h: ray.intersectObject(el.object3D, true)[0] }))
+      .filter(x => x.h && x.el.object3D.visible)
+      .sort((a, b) => a.h.distance - b.h.distance)[0];
+    if (!hit) return;
+    if (hit.el.id === 'start') return this.start();
+    hit.el.remove();
+    this.score++;
+    this.spawn();
+    this.show();
+  },
+  start() {
+    if (this.running) return;
+    this.running = true;
+    this.score = 0;
+    this.time = 30;
+    $('#start').setAttribute('visible', false);
+    for (let i = 0; i < 4; i++) this.spawn();
+    this.show();
+    this.timer = setInterval(() => {
+      this.time--;
+      this.show();
+      if (this.time <= 0) this.end();
+    }, 1000);
+  },
+  spawn() {
+    const t = document.createElement('a-sphere');
+    t.setAttribute('class', 'shootable');
+    t.setAttribute('radius', 0.3);
+    t.setAttribute('color', '#ff5a36');
+    t.setAttribute('position', `${Math.random() * 6 - 3} ${Math.random() * 1.8 + 0.8} ${-(Math.random() * 3 + 4)}`);
+    $('#targets').appendChild(t);
+  },
+  show(prefix = '') {
+    $('#board').setAttribute('value', `${prefix}Score: ${this.score}   Time: ${this.time}`);
+  },
+  end() {
+    clearInterval(this.timer);
+    this.running = false;
+    $('#targets').innerHTML = '';
+    this.show('Game over!\n');
+    setTimeout(() => $('#start').setAttribute('visible', true), 1000);
+  }
+});
+</script>
+</head>
+<body>
+<a-scene game>
+  <a-sky color="#1b2a4a"></a-sky>
+  <a-plane rotation="-90 0 0" width="20" height="20" color="#3d5a45"></a-plane>
+  <a-text id="board" value="Grab the gun, then shoot START" align="center" position="0 3.2 -6" width="8"></a-text>
+  <a-box id="start" class="shootable" position="0 1.7 -3" width="1.2" height="0.5" depth="0.1" color="#2e86de">
+    <a-text value="START" align="center" position="0 0 0.06" width="4"></a-text>
+  </a-box>
+  <a-entity id="targets"></a-entity>
+
+  <a-box position="0 0.9 -0.55" width="1" height="0.08" depth="0.4" color="#7a5230"></a-box>
+  <a-entity id="gun" class="grab" position="0.25 1 -0.5">
+    <a-box position="0 0.04 -0.07" width="0.045" height="0.06" depth="0.24" color="#222"></a-box>
+    <a-box position="0 -0.03 0.02" rotation="15 0 0" width="0.04" height="0.11" depth="0.05" color="#444"></a-box>
+    <a-sphere id="flash" visible="false" position="0 0.04 -0.21" radius="0.035" color="#ffe066"></a-sphere>
+  </a-entity>
+  <a-box class="grab" position="-0.25 1 -0.55" width="0.1" height="0.1" depth="0.1" color="#f4c430"></a-box>
+
+  <a-entity camera look-controls position="0 1.6 0"></a-entity>
+  <a-entity hand-controls="hand: left" hand></a-entity>
+  <a-entity hand-controls="hand: right" hand></a-entity>
+</a-scene>
+</body>
+</html>
